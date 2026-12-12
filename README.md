@@ -76,6 +76,12 @@ Come `du -x`:
 
 ## Installazione
 
+Binari pronti per macOS, Linux e Windows (x86_64 e arm64) nelle
+[release](https://github.com/ferama/dusk/releases): scarica l'archivio, estrai
+`dusk` (o `dusk.exe`) e mettilo nel PATH.
+
+Da sorgente:
+
 ```
 cargo install --git https://github.com/ferama/dusk
 ```
@@ -99,6 +105,18 @@ cargo build --release --target x86_64-pc-windows-gnu \
 
 Nessuna dipendenza esterna: le chiamate di sistema sono dichiarate a mano in
 [`src/sys.rs`](src/sys.rs).
+
+### Rilasciare una versione
+
+Aggiorna `version` in `Cargo.toml`, poi:
+
+```
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+Il workflow `Release` compila per tutte le piattaforme e pubblica la release
+con archivi e `SHA256SUMS`. Il tag deve coincidere con la versione in
+`Cargo.toml`.
 
 ## Licenza
 

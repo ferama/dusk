@@ -20,13 +20,19 @@ pub fn color_enabled() -> bool {
 
 /// Larghezza del terminale: $COLUMNS, poi la console, poi 140.
 pub fn term_width() -> usize {
-    std::env::var("COLUMNS").ok().and_then(|v| v.parse().ok()).or_else(console_width).unwrap_or(140)
+    std::env::var("COLUMNS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .or_else(console_width)
+        .unwrap_or(140)
 }
 
 /// Cartella home dell'utente.
 pub fn home() -> PathBuf {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" }))
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" }))
 }
 
 /// Percorso assoluto senza risolvere i link su Windows (canonicalize lì
@@ -44,7 +50,16 @@ pub fn absolute(p: &Path) -> PathBuf {
 #[cfg(target_os = "macos")]
 pub fn default_roots() -> Vec<PathBuf> {
     let mut v = vec![home()];
-    v.extend(["/private/tmp", "/Applications", "/opt", "/Library", "/private/var"].map(PathBuf::from));
+    v.extend(
+        [
+            "/private/tmp",
+            "/Applications",
+            "/opt",
+            "/Library",
+            "/private/var",
+        ]
+        .map(PathBuf::from),
+    );
     v
 }
 
@@ -52,7 +67,11 @@ pub fn default_roots() -> Vec<PathBuf> {
 pub fn summary_target() -> PathBuf {
     // Il volume dati; "/" è il volume di sistema, sigillato e quasi vuoto.
     let data = Path::new("/System/Volumes/Data");
-    if data.is_dir() { data.to_path_buf() } else { PathBuf::from("/") }
+    if data.is_dir() {
+        data.to_path_buf()
+    } else {
+        PathBuf::from("/")
+    }
 }
 
 // ================================================================== Linux e altri Unix
@@ -85,9 +104,19 @@ mod unix {
         ws_ypixel: u16,
     }
 
-    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    ))]
     const TIOCGWINSZ: c_ulong = 0x4008_7468;
-    #[cfg(not(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    )))]
     const TIOCGWINSZ: c_ulong = 0x5413;
 
     unsafe extern "C" {
@@ -96,7 +125,12 @@ mod unix {
 
     pub fn console_width() -> Option<usize> {
         for fd in [1, 2] {
-            let mut ws = WinSize { ws_row: 0, ws_col: 0, ws_xpixel: 0, ws_ypixel: 0 };
+            let mut ws = WinSize {
+                ws_row: 0,
+                ws_col: 0,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
             if unsafe { ioctl(fd, TIOCGWINSZ, &mut ws as *mut WinSize) } == 0 && ws.ws_col > 0 {
                 return Some(ws.ws_col as usize);
             }
@@ -136,7 +170,12 @@ mod unix {
     #[cfg(target_os = "macos")]
     fn raw_usage(c: &CString) -> Option<(u64, u64, u64, u64)> {
         let mut st: StatFs = unsafe { std::mem::zeroed() };
-        (unsafe { statfs(c.as_ptr(), &mut st) } == 0).then(|| (st.f_bsize as u64, st.f_blocks, st.f_bfree, st.f_bavail))
+        (unsafe { statfs(c.as_ptr(), &mut st) } == 0).then_some((
+            st.f_bsize as u64,
+            st.f_blocks,
+            st.f_bfree,
+            st.f_bavail,
+        ))
     }
 
     // --- statvfs (Linux, 64 bit): tutti i campi sono unsigned long
@@ -168,7 +207,12 @@ mod unix {
     #[cfg(target_os = "linux")]
     fn raw_usage(c: &CString) -> Option<(u64, u64, u64, u64)> {
         let mut st: StatVfs = unsafe { std::mem::zeroed() };
-        (unsafe { statvfs(c.as_ptr(), &mut st) } == 0).then(|| (st.f_frsize as u64, st.f_blocks, st.f_bfree, st.f_bavail))
+        (unsafe { statvfs(c.as_ptr(), &mut st) } == 0).then_some((
+            st.f_frsize as u64,
+            st.f_blocks,
+            st.f_bfree,
+            st.f_bavail,
+        ))
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -180,13 +224,21 @@ mod unix {
     pub fn disk_usage(path: &Path) -> Option<DiskUsage> {
         let c = CString::new(path.as_os_str().as_bytes()).ok()?;
         let (bs, blocks, bfree, bavail) = raw_usage(&c)?;
-        Some(DiskUsage { total: blocks * bs, used: (blocks - bfree) * bs, free: bavail * bs })
+        Some(DiskUsage {
+            total: blocks * bs,
+            used: (blocks - bfree) * bs,
+            free: bavail * bs,
+        })
     }
 
     pub fn root_dev(md: &std::fs::Metadata) -> u64 {
         use std::os::unix::fs::MetadataExt;
         // Su macOS dev_t è un i32: lo normalizziamo come fa getattrlistbulk.
-        if cfg!(target_os = "macos") { md.dev() as u32 as u64 } else { md.dev() }
+        if cfg!(target_os = "macos") {
+            md.dev() as u32 as u64
+        } else {
+            md.dev()
+        }
     }
 
     pub fn enable_vt() -> bool {
@@ -195,9 +247,9 @@ mod unix {
 }
 
 #[cfg(unix)]
-pub use unix::{disk_usage, root_dev};
-#[cfg(unix)]
 use unix::{console_width, enable_vt};
+#[cfg(unix)]
+pub use unix::{disk_usage, root_dev};
 
 // ================================================================== Windows
 
@@ -243,7 +295,12 @@ mod windows {
         fn GetConsoleMode(h: Handle, mode: *mut u32) -> i32;
         fn SetConsoleMode(h: Handle, mode: u32) -> i32;
         fn GetConsoleScreenBufferInfo(h: Handle, info: *mut ConsoleScreenBufferInfo) -> i32;
-        fn GetDiskFreeSpaceExW(dir: *const u16, avail: *mut u64, total: *mut u64, free: *mut u64) -> i32;
+        fn GetDiskFreeSpaceExW(
+            dir: *const u16,
+            avail: *mut u64,
+            total: *mut u64,
+            free: *mut u64,
+        ) -> i32;
     }
 
     /// Abilita le sequenze ANSI nella console (Windows 10+). Su Windows
@@ -273,7 +330,11 @@ mod windows {
         if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
             return None;
         }
-        Some(DiskUsage { total, used: total - free, free: avail })
+        Some(DiskUsage {
+            total,
+            used: total - free,
+            free: avail,
+        })
     }
 
     /// Windows: nessun device id senza aprire il file; il confine tra volumi
@@ -284,7 +345,13 @@ mod windows {
 
     pub fn default_roots() -> Vec<PathBuf> {
         let mut v = vec![home()];
-        for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramData", "SystemRoot", "LOCALAPPDATA"] {
+        for var in [
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramData",
+            "SystemRoot",
+            "LOCALAPPDATA",
+        ] {
             if let Some(p) = std::env::var_os(var) {
                 let p = PathBuf::from(p);
                 // LOCALAPPDATA sta dentro la home: già contata.
@@ -298,14 +365,18 @@ mod windows {
 
     /// Il disco che contiene la home (es. `C:\`).
     pub fn summary_target() -> PathBuf {
-        home().ancestors().last().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("C:\\"))
+        home()
+            .ancestors()
+            .last()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("C:\\"))
     }
 }
 
 #[cfg(windows)]
-pub use windows::{default_roots, disk_usage, root_dev, summary_target};
-#[cfg(windows)]
 use windows::{console_width, enable_vt};
+#[cfg(windows)]
+pub use windows::{default_roots, disk_usage, root_dev, summary_target};
 
 // ================================================================== getattrlistbulk (macOS)
 
@@ -347,24 +418,37 @@ pub mod bulk {
 
     /// Legge un valore non allineato dal buffer, con controllo dei limiti.
     fn rd<T: Copy>(buf: &[u8], off: usize) -> T {
-        assert!(off + size_of::<T>() <= buf.len(), "getattrlistbulk: record fuori dal buffer");
+        assert!(
+            off + size_of::<T>() <= buf.len(),
+            "getattrlistbulk: record fuori dal buffer"
+        );
         unsafe { std::ptr::read_unaligned(buf.as_ptr().add(off) as *const T) }
     }
 
     /// Chiama `f` per ogni voce della cartella aperta in `fd`, a blocchi di
     /// centinaia di voci per chiamata di sistema.
-    pub fn for_each(fd: c_int, buf: &mut [u8], f: &mut dyn FnMut(crate::scan::Entry)) -> std::io::Result<()> {
+    pub fn for_each(
+        fd: c_int,
+        buf: &mut [u8],
+        f: &mut dyn FnMut(crate::scan::Entry),
+    ) -> std::io::Result<()> {
         let mut al = AttrList {
             bitmapcount: ATTR_BIT_MAP_COUNT,
             reserved: 0,
-            commonattr: ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_DEVID | ATTR_CMN_OBJTYPE | ATTR_CMN_FILEID,
+            commonattr: ATTR_CMN_RETURNED_ATTRS
+                | ATTR_CMN_NAME
+                | ATTR_CMN_DEVID
+                | ATTR_CMN_OBJTYPE
+                | ATTR_CMN_FILEID,
             volattr: 0,
             dirattr: 0,
             fileattr: ATTR_FILE_LINKCOUNT | ATTR_FILE_ALLOCSIZE,
             forkattr: 0,
         };
         loop {
-            let n = unsafe { getattrlistbulk(fd, &mut al, buf.as_mut_ptr() as *mut c_void, buf.len(), 0) };
+            let n = unsafe {
+                getattrlistbulk(fd, &mut al, buf.as_mut_ptr() as *mut c_void, buf.len(), 0)
+            };
             if n < 0 {
                 return Err(std::io::Error::last_os_error());
             }

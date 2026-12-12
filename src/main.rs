@@ -22,7 +22,6 @@ const BAR_WIDTH: usize = 24;
 const NAME_MAX: usize = 22;
 const GIB: u64 = 1 << 30;
 
-
 const HELP: &str = "\
 dusk: cosa occupa spazio su disco
 
@@ -96,14 +95,24 @@ fn parse_args() -> Result<Opts, String> {
             "-n" | "--note-min" => o.note_min = parse_size(&val(&a)?)?,
             "-d" | "--depth" => o.depth = val(&a)?.parse().map_err(|_| "profondità non valida")?,
             "--notes" => o.notes = val(&a)?.parse().map_err(|_| "numero di note non valido")?,
-            "-j" | "--threads" => o.threads = val(&a)?.parse().map_err(|_| "numero di thread non valido")?,
-            s if s.starts_with('-') && s.len() > 1 => return Err(format!("opzione sconosciuta: {s}")),
+            "-j" | "--threads" => {
+                o.threads = val(&a)?
+                    .parse()
+                    .map_err(|_| "numero di thread non valido")?
+            }
+            s if s.starts_with('-') && s.len() > 1 => {
+                return Err(format!("opzione sconosciuta: {s}"));
+            }
             s => o.roots.push(expand(s)),
         }
     }
     o.explicit = !o.roots.is_empty();
     if !o.explicit {
-        o.roots = sys::default_roots().iter().map(|r| sys::absolute(r)).filter(|p| p.is_dir()).collect();
+        o.roots = sys::default_roots()
+            .iter()
+            .map(|r| sys::absolute(r))
+            .filter(|p| p.is_dir())
+            .collect();
     }
     Ok(o)
 }
@@ -116,7 +125,11 @@ struct Style {
 
 impl Style {
     fn paint(&self, code: &str, s: &str) -> String {
-        if self.color { format!("\x1b[{code}m{s}\x1b[0m") } else { s.to_string() }
+        if self.color {
+            format!("\x1b[{code}m{s}\x1b[0m")
+        } else {
+            s.to_string()
+        }
     }
     fn dim(&self, s: &str) -> String {
         self.paint("2", s)
@@ -136,10 +149,19 @@ impl Style {
 }
 
 fn human(n: u64) -> String {
-    for (unit, size) in [("T", 1u64 << 40), ("G", 1 << 30), ("M", 1 << 20), ("K", 1 << 10)] {
+    for (unit, size) in [
+        ("T", 1u64 << 40),
+        ("G", 1 << 30),
+        ("M", 1 << 20),
+        ("K", 1 << 10),
+    ] {
         if n >= size {
             let v = n as f64 / size as f64;
-            return if v < 10.0 { format!("{v:.1} {unit}B") } else { format!("{v:.0} {unit}B") };
+            return if v < 10.0 {
+                format!("{v:.1} {unit}B")
+            } else {
+                format!("{v:.0} {unit}B")
+            };
         }
     }
     format!("{n} B")
@@ -156,7 +178,11 @@ fn short(name: &str) -> String {
 /// Barra a ottavi di carattere; ritorna (barra, celle occupate).
 fn bar(n: u64, scale: u64) -> (String, usize) {
     const PARTS: [char; 8] = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉'];
-    let eighths = if scale == 0 { 0 } else { (n as f64 / scale as f64 * (BAR_WIDTH * 8) as f64) as usize };
+    let eighths = if scale == 0 {
+        0
+    } else {
+        (n as f64 / scale as f64 * (BAR_WIDTH * 8) as f64) as usize
+    };
     let full = (eighths / 8).min(BAR_WIDTH);
     let mut s = "█".repeat(full);
     let mut cells = full;
@@ -194,7 +220,11 @@ impl<'a> Tree<'a> {
         for c in &mut children {
             c.sort_by_key(|&i| std::cmp::Reverse(scan.dirs[i].size));
         }
-        Tree { scan, children, opts }
+        Tree {
+            scan,
+            children,
+            opts,
+        }
     }
 
     fn size(&self, i: usize) -> u64 {
@@ -203,7 +233,9 @@ impl<'a> Tree<'a> {
 
     fn name(&self, i: usize) -> String {
         let p = &self.scan.dirs[i].path;
-        p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.display().to_string())
+        p.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| p.display().to_string())
     }
 
     /// Comprime le catene in cui un figlio contiene quasi tutto (>= 90%).
@@ -235,7 +267,14 @@ impl<'a> Tree<'a> {
         out
     }
 
-    fn visit(&self, i: usize, root_label: Option<String>, prefix: &str, connector: &str, out: &mut Vec<Row>) {
+    fn visit(
+        &self,
+        i: usize,
+        root_label: Option<String>,
+        prefix: &str,
+        connector: &str,
+        out: &mut Vec<Row>,
+    ) {
         let is_root = root_label.is_some();
         let (end, label) = match root_label {
             Some(l) => (i, l),
@@ -248,14 +287,22 @@ impl<'a> Tree<'a> {
             note: self.notes(end),
             root: is_root,
         });
-        let kids: Vec<usize> = self.children[end].iter().copied().filter(|&k| self.size(k) >= self.opts.min).collect();
+        let kids: Vec<usize> = self.children[end]
+            .iter()
+            .copied()
+            .filter(|&k| self.size(k) >= self.opts.min)
+            .collect();
         let child_prefix = match connector {
             "├─ " => format!("{prefix}│  "),
             "└─ " => format!("{prefix}   "),
             _ => prefix.to_string(),
         };
         for (n, &k) in kids.iter().enumerate() {
-            let conn = if n + 1 == kids.len() { "└─ " } else { "├─ " };
+            let conn = if n + 1 == kids.len() {
+                "└─ "
+            } else {
+                "├─ "
+            };
             self.visit(k, None, &child_prefix, conn, out);
         }
     }
@@ -264,10 +311,18 @@ impl<'a> Tree<'a> {
 // ---------------------------------------------------------------- output
 
 fn print_summary(st: &Style) {
-    let Some(du) = sys::disk_usage(&sys::summary_target()) else { return };
+    let Some(du) = sys::disk_usage(&sys::summary_target()) else {
+        return;
+    };
     let pct = du.used as f64 / du.total as f64;
     let filled = ((pct * 30.0) as usize).min(30);
-    let code = if pct > 0.85 { "31" } else if pct > 0.7 { "33" } else { "32" };
+    let code = if pct > 0.85 {
+        "31"
+    } else if pct > 0.7 {
+        "33"
+    } else {
+        "32"
+    };
     out!(
         "{}  {}{} {:.0}%   {} usati · {} liberi · {} totali\n",
         st.bold("Disco"),
@@ -286,7 +341,11 @@ fn render(blocks: &[Vec<Row>], scale: u64, st: &Style) {
         for r in rows {
             let (b, cells) = bar(r.size, scale);
             let size = format!("{:>7}", human(r.size));
-            let name = if r.root { st.bold(&r.label) } else { r.label.clone() };
+            let name = if r.root {
+                st.bold(&r.label)
+            } else {
+                r.label.clone()
+            };
             let mut line = format!(
                 "{} {}{}  {}{}",
                 st.by_size(r.size, &size),
@@ -300,7 +359,13 @@ fn render(blocks: &[Vec<Row>], scale: u64, st: &Style) {
             if !r.note.is_empty() && room > 12 {
                 let mut note = r.note.clone();
                 if note.chars().count() > room {
-                    note = note.chars().take(room - 3).collect::<String>().trim_end_matches([',', ' ']).to_string() + "...";
+                    note = note
+                        .chars()
+                        .take(room - 3)
+                        .collect::<String>()
+                        .trim_end_matches([',', ' '])
+                        .to_string()
+                        + "...";
                 }
                 line += &format!("  {}", st.dim(&format!("({note})")));
             }
@@ -318,7 +383,9 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let st = Style { color: sys::color_enabled() };
+    let st = Style {
+        color: sys::color_enabled(),
+    };
 
     print_summary(&st);
     let t0 = Instant::now();
@@ -355,7 +422,11 @@ fn main() -> ExitCode {
     }
     out!(
         "{}",
-        st.dim(&format!("{} file analizzati in {:.1} s", result.files, elapsed.as_secs_f64()))
+        st.dim(&format!(
+            "{} file analizzati in {:.1} s",
+            result.files,
+            elapsed.as_secs_f64()
+        ))
     );
     ExitCode::SUCCESS
 }

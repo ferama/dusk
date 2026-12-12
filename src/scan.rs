@@ -56,10 +56,13 @@ struct Queue {
 
 const SHARDS: usize = 64;
 
+/// Cartella riportata: percorso, indice del padre, accumulatore dei byte.
+type NodeEntry = (PathBuf, Option<usize>, Arc<Node>);
+
 struct Shared {
     queue: Mutex<Queue>,
     cond: Condvar,
-    nodes: Mutex<Vec<(PathBuf, Option<usize>, Arc<Node>)>>,
+    nodes: Mutex<Vec<NodeEntry>>,
     seen: Vec<Mutex<HashSet<(u64, u64)>>>,
     files: AtomicU64,
     max_depth: usize,
@@ -69,7 +72,10 @@ struct Shared {
 impl Shared {
     fn new_node(&self, path: PathBuf, parent: Option<usize>) -> Arc<Node> {
         let mut nodes = self.nodes.lock().unwrap();
-        let node = Arc::new(Node { index: nodes.len(), size: AtomicU64::new(0) });
+        let node = Arc::new(Node {
+            index: nodes.len(),
+            size: AtomicU64::new(0),
+        });
         nodes.push((path, parent, node.clone()));
         node
     }
@@ -115,7 +121,12 @@ impl Shared {
                 } else {
                     task.acc.clone()
                 };
-                Task { path, depth, acc, dev: task.dev }
+                Task {
+                    path,
+                    depth,
+                    acc,
+                    dev: task.dev,
+                }
             })
             .collect();
         let n = tasks.len();
@@ -162,7 +173,10 @@ fn read_dir(path: &Path, buf: &mut [u8], f: &mut dyn FnMut(Entry)) -> std::io::R
     use std::os::unix::fs::OpenOptionsExt;
     const O_NOFOLLOW: i32 = 0x0000_0100;
     const O_DIRECTORY: i32 = 0x0010_0000;
-    let dir = OpenOptions::new().read(true).custom_flags(O_DIRECTORY | O_NOFOLLOW).open(path)?;
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(O_DIRECTORY | O_NOFOLLOW)
+        .open(path)?;
     crate::sys::bulk::for_each(dir.as_raw_fd(), buf, f)
 }
 
@@ -178,11 +192,25 @@ fn read_dir(path: &Path, _buf: &mut [u8], f: &mut dyn FnMut(Entry)) -> std::io::
         if ft.is_dir() {
             // serve solo il device, per non uscire dal filesystem
             let Ok(md) = e.metadata() else { continue };
-            f(Entry { name: &name, is_dir: true, dev: md.dev(), ino: 0, nlink: 1, alloc: 0 });
+            f(Entry {
+                name: &name,
+                is_dir: true,
+                dev: md.dev(),
+                ino: 0,
+                nlink: 1,
+                alloc: 0,
+            });
             continue;
         }
         let Ok(md) = e.metadata() else { continue };
-        f(Entry { name: &name, is_dir: false, dev: md.dev(), ino: md.ino(), nlink: md.nlink(), alloc: md.blocks() * 512 });
+        f(Entry {
+            name: &name,
+            is_dir: false,
+            dev: md.dev(),
+            ino: md.ino(),
+            nlink: md.nlink(),
+            alloc: md.blocks() * 512,
+        });
     }
     Ok(())
 }
@@ -199,15 +227,29 @@ fn read_dir(path: &Path, _buf: &mut [u8], f: &mut dyn FnMut(Entry)) -> std::io::
         let name = e.file_name();
         let ft = md.file_type();
         let is_dir = ft.is_dir() && !ft.is_symlink();
-        let alloc = if is_dir || ft.is_symlink() { 0 } else { md.len() };
-        f(Entry { name: &name, is_dir, dev: 0, ino: 0, nlink: 1, alloc });
+        let alloc = if is_dir || ft.is_symlink() {
+            0
+        } else {
+            md.len()
+        };
+        f(Entry {
+            name: &name,
+            is_dir,
+            dev: 0,
+            ino: 0,
+            nlink: 1,
+            alloc,
+        });
     }
     Ok(())
 }
 
 pub fn scan(roots: &[PathBuf], max_depth: usize, threads: usize) -> Scan {
     let shared = Shared {
-        queue: Mutex::new(Queue { tasks: Vec::new(), pending: 0 }),
+        queue: Mutex::new(Queue {
+            tasks: Vec::new(),
+            pending: 0,
+        }),
         cond: Condvar::new(),
         nodes: Mutex::new(Vec::new()),
         seen: (0..SHARDS).map(|_| Mutex::new(HashSet::new())).collect(),
@@ -218,7 +260,9 @@ pub fn scan(roots: &[PathBuf], max_depth: usize, threads: usize) -> Scan {
 
     let mut root_idx = Vec::new();
     for root in roots {
-        let Ok(md) = fs::symlink_metadata(root) else { continue };
+        let Ok(md) = fs::symlink_metadata(root) else {
+            continue;
+        };
         if !md.is_dir() {
             continue;
         }
@@ -226,7 +270,12 @@ pub fn scan(roots: &[PathBuf], max_depth: usize, threads: usize) -> Scan {
         root_idx.push(acc.index);
         let mut q = shared.queue.lock().unwrap();
         q.pending += 1;
-        q.tasks.push(Task { path: root.clone(), depth: 0, acc, dev: crate::sys::root_dev(&md) });
+        q.tasks.push(Task {
+            path: root.clone(),
+            depth: 0,
+            acc,
+            dev: crate::sys::root_dev(&md),
+        });
     }
 
     std::thread::scope(|s| {
@@ -240,7 +289,11 @@ pub fn scan(roots: &[PathBuf], max_depth: usize, threads: usize) -> Scan {
     let nodes = shared.nodes.into_inner().unwrap();
     let mut dirs: Vec<Dir> = nodes
         .into_iter()
-        .map(|(path, parent, node)| Dir { path, parent, size: node.size.load(Ordering::Relaxed) })
+        .map(|(path, parent, node)| Dir {
+            path,
+            parent,
+            size: node.size.load(Ordering::Relaxed),
+        })
         .collect();
     for i in (0..dirs.len()).rev() {
         if let Some(p) = dirs[i].parent {
@@ -248,5 +301,9 @@ pub fn scan(roots: &[PathBuf], max_depth: usize, threads: usize) -> Scan {
         }
     }
 
-    Scan { dirs, roots: root_idx, files: shared.files.into_inner() }
+    Scan {
+        dirs,
+        roots: root_idx,
+        files: shared.files.into_inner(),
+    }
 }
