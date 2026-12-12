@@ -8,8 +8,9 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 /// A directory entry, as returned by the platform backend.
 pub struct Entry<'a> {
@@ -28,6 +29,18 @@ pub struct Dir {
     pub parent: Option<usize>,
     pub size: u64,
 }
+
+/// A snapshot of the scan in progress, passed to the progress callback.
+pub struct Progress<'a> {
+    pub files: u64,
+    pub bytes: u64,
+    pub elapsed: Duration,
+    /// A directory being scanned right now.
+    pub current: &'a Path,
+}
+
+/// How often the progress callback is called.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(80);
 
 pub struct Scan {
     pub dirs: Vec<Dir>,
@@ -64,6 +77,8 @@ struct Shared {
     nodes: Mutex<Vec<NodeEntry>>,
     seen: Vec<Mutex<HashSet<(u64, u64)>>>,
     files: AtomicU64,
+    bytes: AtomicU64,
+    current: Mutex<PathBuf>,
     max_depth: usize,
     threads: usize,
 }
@@ -86,6 +101,10 @@ impl Shared {
     }
 
     fn process(&self, task: &Task, buf: &mut [u8]) {
+        // Best effort: if another thread holds the lock, skip the update.
+        if let Ok(mut current) = self.current.try_lock() {
+            current.clone_from(&task.path);
+        }
         let mut local = 0u64;
         let mut files = 0u64;
         let mut subdirs = Vec::new();
@@ -107,6 +126,7 @@ impl Shared {
 
         task.acc.size.fetch_add(local, Ordering::Relaxed);
         self.files.fetch_add(files, Ordering::Relaxed);
+        self.bytes.fetch_add(local, Ordering::Relaxed);
         if subdirs.is_empty() {
             return;
         }
@@ -243,7 +263,14 @@ fn read_dir(path: &Path, _buf: &mut [u8], f: &mut dyn FnMut(Entry)) -> std::io::
     Ok(())
 }
 
-pub fn scan(roots: &[PathBuf], max_depth: usize, threads: usize) -> Scan {
+/// Scans `roots` with `threads` worker threads. If `on_progress` is given it
+/// is called periodically from a separate thread until the scan is done.
+pub fn scan(
+    roots: &[PathBuf],
+    max_depth: usize,
+    threads: usize,
+    on_progress: Option<&(dyn Fn(&Progress) + Sync)>,
+) -> Scan {
     let shared = Shared {
         queue: Mutex::new(Queue {
             tasks: Vec::new(),
@@ -253,6 +280,8 @@ pub fn scan(roots: &[PathBuf], max_depth: usize, threads: usize) -> Scan {
         nodes: Mutex::new(Vec::new()),
         seen: (0..SHARDS).map(|_| Mutex::new(HashSet::new())).collect(),
         files: AtomicU64::new(0),
+        bytes: AtomicU64::new(0),
+        current: Mutex::new(PathBuf::new()),
         max_depth,
         threads: threads.max(1),
     };
@@ -277,9 +306,33 @@ pub fn scan(roots: &[PathBuf], max_depth: usize, threads: usize) -> Scan {
         });
     }
 
+    let start = Instant::now();
+    let done = AtomicBool::new(false);
     std::thread::scope(|s| {
-        for _ in 0..threads.max(1) {
-            s.spawn(|| shared.worker());
+        let reporter = on_progress.map(|report| {
+            let (shared, done) = (&shared, &done);
+            s.spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    let current = shared.current.lock().unwrap().clone();
+                    report(&Progress {
+                        files: shared.files.load(Ordering::Relaxed),
+                        bytes: shared.bytes.load(Ordering::Relaxed),
+                        elapsed: start.elapsed(),
+                        current: &current,
+                    });
+                    std::thread::park_timeout(PROGRESS_INTERVAL);
+                }
+            })
+        });
+        let workers: Vec<_> = (0..threads.max(1))
+            .map(|_| s.spawn(|| shared.worker()))
+            .collect();
+        for w in workers {
+            w.join().unwrap();
+        }
+        done.store(true, Ordering::Relaxed);
+        if let Some(r) = reporter {
+            r.thread().unpark();
         }
     });
 

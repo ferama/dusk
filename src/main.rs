@@ -3,15 +3,16 @@
 mod scan;
 mod sys;
 
-use std::path::PathBuf;
+use std::io::{IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 /// Like `println!`, but exits quietly when stdout is closed (e.g. `dusk | head`)
 /// instead of panicking.
 macro_rules! out {
     ($($arg:tt)*) => {{
-        use std::io::Write;
         if writeln!(std::io::stdout().lock(), $($arg)*).is_err() {
             std::process::exit(0);
         }
@@ -312,6 +313,80 @@ impl<'a> Tree<'a> {
 
 // ---------------------------------------------------------------- output
 
+/// `~`-relative path for display.
+fn display_path(p: &Path, home: &Path) -> String {
+    match p.strip_prefix(home) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
+        Err(_) => p.display().to_string(),
+    }
+}
+
+/// 1234567 -> "1,234,567".
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Keeps the end of `s` (the most specific part of a path) within `room` cells.
+fn keep_tail(s: &str, room: usize) -> String {
+    let len = s.chars().count();
+    if len <= room {
+        s.to_string()
+    } else if room < 4 {
+        String::new()
+    } else {
+        "...".to_string() + &s.chars().skip(len - (room - 3)).collect::<String>()
+    }
+}
+
+/// Live progress line on stderr, redrawn in place with `\r`. It uses no
+/// ANSI sequences, so it also works on consoles without VT support.
+struct ProgressLine {
+    width: usize,
+    home: PathBuf,
+    tick: AtomicUsize,
+}
+
+impl ProgressLine {
+    const SPINNER: &[char] = if cfg!(windows) {
+        &['|', '/', '-', '\\']
+    } else {
+        &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+    };
+
+    fn draw(&self, p: &scan::Progress) {
+        let i = self.tick.fetch_add(1, Ordering::Relaxed);
+        let head = format!(
+            "{} Scanning  {} files · {} · {:.1} s · ",
+            Self::SPINNER[i % Self::SPINNER.len()],
+            thousands(p.files),
+            human(p.bytes),
+            p.elapsed.as_secs_f64()
+        );
+        let room = self.width.saturating_sub(head.chars().count() + 1);
+        let line = head + &keep_tail(&display_path(p.current, &self.home), room);
+        // Pad to the full width so a shorter line hides the previous one.
+        let pad = self.width.saturating_sub(line.chars().count() + 1);
+        let mut err = std::io::stderr().lock();
+        let _ = write!(err, "\r{line}{}", " ".repeat(pad));
+        let _ = err.flush();
+    }
+
+    fn clear(&self) {
+        let mut err = std::io::stderr().lock();
+        let _ = write!(err, "\r{}\r", " ".repeat(self.width.saturating_sub(1)));
+        let _ = err.flush();
+    }
+}
+
 fn print_summary(st: &Style) {
     let Some(du) = sys::disk_usage(&sys::summary_target()) else {
         return;
@@ -390,9 +465,30 @@ fn main() -> ExitCode {
     };
 
     print_summary(&st);
+    let progress = std::io::stderr().is_terminal().then(|| ProgressLine {
+        width: sys::term_width(),
+        home: sys::home(),
+        tick: AtomicUsize::new(0),
+    });
+    let draw = |p: &scan::Progress| {
+        if let Some(line) = &progress {
+            line.draw(p);
+        }
+    };
+
     let t0 = Instant::now();
-    let result = scan::scan(&opts.roots, opts.depth, opts.threads);
+    let result = scan::scan(
+        &opts.roots,
+        opts.depth,
+        opts.threads,
+        progress
+            .is_some()
+            .then_some(&draw as &(dyn Fn(&scan::Progress) + Sync)),
+    );
     let elapsed = t0.elapsed();
+    if let Some(line) = &progress {
+        line.clear();
+    }
 
     let tree = Tree::new(&result, &opts);
     let home = sys::home();
@@ -410,15 +506,7 @@ fn main() -> ExitCode {
         let scale = result.dirs[roots[0]].size;
         let blocks: Vec<Vec<Row>> = roots
             .iter()
-            .map(|&i| {
-                let p = &result.dirs[i].path;
-                let label = match p.strip_prefix(&home) {
-                    Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-                    Ok(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
-                    Err(_) => p.display().to_string(),
-                };
-                tree.rows(i, label)
-            })
+            .map(|&i| tree.rows(i, display_path(&result.dirs[i].path, &home)))
             .collect();
         render(&blocks, scale, &st);
     }
