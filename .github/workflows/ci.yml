@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [main]
   pull_request:
 
 env:
@@ -38,10 +38,10 @@ jobs:
         run: |
           bin=./target/release/dusk
           $bin --help
-          # una cartella esplicita, ogni ramo visibile
+          # an explicit directory, every branch shown
           $bin -m 0 -n 0 -d 2 .
-          # radici di default del sistema
+          # default system roots
           $bin -d 2
-          # opzione sbagliata: deve uscire con codice 2
+          # unknown option: must exit with code 2
           set +e; $bin --bogus; code=$?; set -e
-          [ "$code" = 2 ] || { echo "exit code $code, atteso 2"; exit 1; }
+          [ "$code" = 2 ] || { echo "exit code $code, expected 2"; exit 1; }

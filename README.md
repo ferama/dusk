@@ -1,11 +1,11 @@
 # dusk
 
-Cosa occupa spazio su disco: scansione parallela e albero con barre.
-Funziona su macOS, Linux e Windows, senza dipendenze esterne.
+What is using your disk: a fast parallel scan, shown as a tree with size bars.
+Works on macOS, Linux and Windows, with no external dependencies.
 
 ```
 $ dusk
-Disco  ██████████████████████░░░░░░░░ 74%   339 GB usati · 121 GB liberi · 460 GB totali
+Disk  ██████████████████████░░░░░░░░ 74%   339 GB used · 121 GB free · 460 GB total
 
  199 GB ████████████████████████  ~  (.rustup 4.9 GB, Music 4.3 GB, .npm 2.1 GB)
   87 GB ██████████▍·············  ├─ projects  (website 3.8 GB, notes 1.7 GB)
@@ -21,103 +21,103 @@ Disco  ██████████████████████░░�
 
   23 GB ██▋·····················  /Applications  (iMovie.app 3.7 GB, Xcode.app 2.2 GB, ...)
 
-2662906 file analizzati in 9.0 s
+2662906 files scanned in 9.0 s
 ```
 
-## Uso
+## Usage
 
 ```
-dusk                      # home + cartelle di sistema principali
-dusk ~/projects           # una cartella
-dusk -m 1G -d 6 ~/Library # soglia più bassa, più livelli
+dusk                      # home + main system directories
+dusk ~/projects           # a single directory
+dusk -m 1G -d 6 ~/Library # lower threshold, more levels
 dusk --help
 ```
 
-- Le cartelle sopra `--min` (default 5G) diventano rami dell'albero.
-- Le sottocartelle tra `--note-min` (default 1G) e `--min` compaiono in grigio tra parentesi.
-- Le catene con un solo figlio che contiene quasi tutto vengono compresse (`dist/clips`).
-- Colori disattivabili con `NO_COLOR=1`.
+- Directories above `--min` (default 5G) become branches of the tree.
+- Subdirectories between `--note-min` (default 1G) and `--min` are listed dimmed in parentheses.
+- Chains where one child holds almost everything are collapsed (`dist/clips`).
+- Set `NO_COLOR=1` to disable colors.
 
-Cartelle analizzate senza argomenti:
+Directories scanned when no argument is given:
 
-| Sistema | Cartelle |
+| OS | Directories |
 |---|---|
 | macOS | `~`, `/private/tmp`, `/Applications`, `/opt`, `/Library`, `/private/var` |
 | Linux | `~`, `/usr`, `/var`, `/opt`, `/tmp`, `/srv`, `/snap` |
 | Windows | `%USERPROFILE%`, `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%ProgramData%`, `%SystemRoot%` |
 
-## Come fa a essere veloce
+## Why it is fast
 
-- **Pool di thread** (default 32) su una coda di cartelle condivisa: la
-  scansione è limitata dalla latenza delle chiamate di sistema, non dalla CPU.
-- **macOS**: `getattrlistbulk(2)` legge nome, tipo, inode, link e spazio
-  allocato di centinaia di voci per chiamata di sistema, invece di una `lstat`
-  per file.
-- **Linux**: il tipo delle voci arriva da `getdents` (`d_type`), poi una
-  `statx` relativa alla cartella aperta per i file.
-- **Windows**: `FindFirstFile`/`FindNextFile` restituiscono già dimensione e
-  attributi, nessuna chiamata in più per file.
-- Solo le cartelle fino a `--depth` vengono tenute in memoria; quelle più
-  profonde sommano i byte nell'antenato.
+- **Thread pool** (32 threads by default) over a shared queue of
+  directories: scanning is bound by system call latency, not by CPU.
+- **macOS**: `getattrlistbulk(2)` returns name, type, inode, link count and
+  allocated size for hundreds of entries per system call, instead of one
+  `lstat` per file.
+- **Linux**: entry types come from `getdents` (`d_type`), then one `statx`
+  relative to the open directory for each file.
+- **Windows**: `FindFirstFile`/`FindNextFile` already return size and
+  attributes, so there is no extra call per file.
+- Only directories down to `--depth` are kept in memory; deeper ones add
+  their bytes to their ancestor.
 
-Su un Mac con ~2,7 milioni di file: circa 6x più veloce di `du -xk -d 4`.
+On a Mac with ~2.7 million files it is about 6x faster than `du -xk -d 4`.
 
-## Semantica
+## Semantics
 
-Come `du -x`:
+Same as `du -x`:
 
-- **spazio allocato** su disco (macOS e Linux); su Windows la dimensione
-  logica, perché quella allocata richiederebbe una chiamata per file;
-- resta sul **filesystem di partenza**; su Windows i junction e i mount point
-  non vengono seguiti;
-- i file con più **hard link** vengono contati una volta sola (macOS e Linux);
-- i link simbolici non vengono seguiti;
-- le cartelle non leggibili senza permessi vengono saltate.
+- **allocated size** on disk (macOS and Linux); on Windows the logical size,
+  because the allocated size would need one extra call per file;
+- stays on the **starting filesystem**; on Windows junctions and mount points
+  are not followed;
+- files with multiple **hard links** are counted once (macOS and Linux);
+- symbolic links are not followed;
+- directories that cannot be read (permissions) are skipped.
 
-## Installazione
+## Installation
 
-Binari pronti per macOS, Linux e Windows (x86_64 e arm64) nelle
-[release](https://github.com/ferama/dusk/releases): scarica l'archivio, estrai
-`dusk` (o `dusk.exe`) e mettilo nel PATH.
+Prebuilt binaries for macOS, Linux and Windows (x86_64 and arm64) are on the
+[releases](https://github.com/ferama/dusk/releases) page: download the
+archive, extract `dusk` (or `dusk.exe`) and put it on your `PATH`.
 
-Da sorgente:
+From source:
 
 ```
 cargo install --git https://github.com/ferama/dusk
 ```
 
-oppure da un clone:
+or from a clone:
 
 ```
 cargo install --path .
 ```
 
-### Cross-compilazione
+### Cross-compiling
 
 ```
-# Linux statico
+# static Linux binary
 cargo build --release --target x86_64-unknown-linux-musl
 
-# Windows (con mingw-w64)
+# Windows (with mingw-w64)
 cargo build --release --target x86_64-pc-windows-gnu \
   --config 'target.x86_64-pc-windows-gnu.linker="x86_64-w64-mingw32-gcc"'
 ```
 
-Nessuna dipendenza esterna: le chiamate di sistema sono dichiarate a mano in
+No external crates: system calls are declared by hand in
 [`src/sys.rs`](src/sys.rs).
 
-### Rilasciare una versione
+### Releasing a version
 
-Aggiorna `version` in `Cargo.toml`, poi:
+Bump `version` in `Cargo.toml`, then:
 
 ```
 git tag v0.2.0 && git push origin v0.2.0
 ```
 
-Il workflow `Release` compila per tutte le piattaforme e pubblica la release
-con archivi e `SHA256SUMS`. Il tag deve coincidere con la versione in
-`Cargo.toml`.
+The `Release` workflow builds for every platform and publishes a GitHub
+release with the archives and `SHA256SUMS`. The tag must match the version
+in `Cargo.toml`.
 
-## Licenza
+## License
 
-MIT, vedi [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

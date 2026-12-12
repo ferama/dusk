@@ -1,9 +1,8 @@
-//! Scansione parallela: una coda di cartelle condivisa da molti thread.
+//! Parallel scan: a queue of directories shared by many threads.
 //!
-//! Le cartelle fino a `max_depth` diventano nodi del risultato; quelle più
-//! profonde sommano i loro byte nel nodo antenato più vicino. Come `du -x`
-//! resta sul filesystem di partenza e conta una volta sola i file con più
-//! hard link.
+//! Directories down to `max_depth` become nodes of the result; deeper ones
+//! add their bytes to the nearest such ancestor. Like `du -x`, it stays on
+//! the starting filesystem and counts files with multiple hard links once.
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -12,18 +11,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-/// Una voce di cartella, come la restituisce il backend di lettura.
+/// A directory entry, as returned by the platform backend.
 pub struct Entry<'a> {
     pub name: &'a OsStr,
     pub is_dir: bool,
     pub dev: u64,
     pub ino: u64,
     pub nlink: u64,
-    /// Byte allocati su disco.
+    /// Bytes allocated on disk.
     pub alloc: u64,
 }
 
-/// Una cartella del risultato, con la dimensione totale (sottocartelle incluse).
+/// A directory of the result, with its total size (subdirectories included).
 pub struct Dir {
     pub path: PathBuf,
     pub parent: Option<usize>,
@@ -32,7 +31,7 @@ pub struct Dir {
 
 pub struct Scan {
     pub dirs: Vec<Dir>,
-    /// Indice in `dirs` di ogni radice valida, nell'ordine dato.
+    /// Index in `dirs` of each valid root, in the given order.
     pub roots: Vec<usize>,
     pub files: u64,
 }
@@ -51,12 +50,12 @@ struct Task {
 
 struct Queue {
     tasks: Vec<Task>,
-    pending: usize, // in coda + in lavorazione
+    pending: usize, // queued + in progress
 }
 
 const SHARDS: usize = 64;
 
-/// Cartella riportata: percorso, indice del padre, accumulatore dei byte.
+/// Reported directory: path, parent index, byte accumulator.
 type NodeEntry = (PathBuf, Option<usize>, Arc<Node>);
 
 struct Shared {
@@ -80,7 +79,7 @@ impl Shared {
         node
     }
 
-    /// true se è la prima volta che incontriamo questo inode.
+    /// True the first time this inode is seen.
     fn first_link(&self, dev: u64, ino: u64) -> bool {
         let shard = (ino.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58) as usize % SHARDS;
         self.seen[shard].lock().unwrap().insert((dev, ino))
@@ -103,7 +102,7 @@ impl Shared {
                 }
             }
         };
-        // Le cartelle illeggibili (permessi, sparite nel frattempo) si saltano.
+        // Unreadable directories (permissions, deleted meanwhile) are skipped.
         let _ = read_dir(&task.path, buf, &mut visit);
 
         task.acc.size.fetch_add(local, Ordering::Relaxed);
@@ -134,8 +133,8 @@ impl Shared {
         q.pending += n;
         q.tasks.extend(tasks);
         drop(q);
-        // Sveglia solo quanti thread servono: notify_all a ogni cartella
-        // scatenerebbe una ressa di 64 thread sullo stesso lock.
+        // Wake only as many threads as needed: notify_all on every directory
+        // would make all threads stampede on the same lock.
         for _ in 0..n.min(self.threads) {
             self.cond.notify_one();
         }
@@ -180,8 +179,8 @@ fn read_dir(path: &Path, buf: &mut [u8], f: &mut dyn FnMut(Entry)) -> std::io::R
     crate::sys::bulk::for_each(dir.as_raw_fd(), buf, f)
 }
 
-/// Linux e altri Unix: read_dir (getdents) + statx relativa alla cartella
-/// aperta. Il tipo arriva da d_type, quindi le cartelle non costano una stat.
+/// Linux and other Unix: read_dir (getdents) + statx relative to the open
+/// directory. The entry type comes from d_type, so no stat for the type.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn read_dir(path: &Path, _buf: &mut [u8], f: &mut dyn FnMut(Entry)) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -190,7 +189,7 @@ fn read_dir(path: &Path, _buf: &mut [u8], f: &mut dyn FnMut(Entry)) -> std::io::
         let Ok(ft) = e.file_type() else { continue };
         let name = e.file_name();
         if ft.is_dir() {
-            // serve solo il device, per non uscire dal filesystem
+            // only the device is needed, to stay on the same filesystem
             let Ok(md) = e.metadata() else { continue };
             f(Entry {
                 name: &name,
@@ -215,10 +214,10 @@ fn read_dir(path: &Path, _buf: &mut [u8], f: &mut dyn FnMut(Entry)) -> std::io::
     Ok(())
 }
 
-/// Windows: read_dir usa FindFirstFile/FindNextFile, che restituiscono già
-/// dimensione e attributi: nessuna chiamata in più per file. Junction e link
-/// simbolici risultano come symlink e non vengono seguiti. La dimensione è
-/// quella logica (lo spazio allocato richiederebbe una chiamata per file).
+/// Windows: read_dir uses FindFirstFile/FindNextFile, which already return
+/// size and attributes: no extra call per file. Junctions and symbolic links
+/// show up as symlinks and are not followed. The size is the logical one
+/// (the allocated size would need one extra call per file).
 #[cfg(windows)]
 fn read_dir(path: &Path, _buf: &mut [u8], f: &mut dyn FnMut(Entry)) -> std::io::Result<()> {
     for e in fs::read_dir(path)? {
@@ -284,8 +283,8 @@ pub fn scan(roots: &[PathBuf], max_depth: usize, threads: usize) -> Scan {
         }
     });
 
-    // I figli hanno sempre indice maggiore del padre: scorrendo all'indietro
-    // ogni nodo è completo quando viene sommato nel padre.
+    // Children always have a higher index than their parent: walking
+    // backwards, every node is complete before it is added to its parent.
     let nodes = shared.nodes.into_inner().unwrap();
     let mut dirs: Vec<Dir> = nodes
         .into_iter()

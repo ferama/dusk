@@ -1,9 +1,9 @@
 name: Release
 
-# Push di un tag vX.Y.Z: compila per tutte le piattaforme e pubblica una
-# GitHub Release con gli archivi e i checksum.
-# Avvio manuale (workflow_dispatch): solo build, gli archivi restano come
-# artifact del run, nessuna release.
+# Pushing a vX.Y.Z tag builds for every platform and publishes a GitHub
+# Release with the archives and checksums.
+# Manual run (workflow_dispatch): build only; the archives are kept as run
+# artifacts and no release is created.
 on:
   push:
     tags: ["v*"]
@@ -32,13 +32,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Tag e versione in Cargo.toml coincidono
+      - name: Tag matches the Cargo.toml version
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::il tag $GITHUB_REF_NAME non corrisponde a Cargo.toml (v$version)"
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml (v$version)"
             exit 1
           fi
 
@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: ./target/${{ matrix.target }}/release/dusk -m 0 -d 1 .
 
-      - name: Pacchetto
+      - name: Package
         shell: bash
         run: |
           name="dusk-${GITHUB_REF_NAME}-${{ matrix.target }}"
@@ -92,7 +92,7 @@ jobs:
       - name: Checksum
         run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
 
-      - name: Pubblica la release
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

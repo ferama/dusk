@@ -1,4 +1,4 @@
-//! dusk: cosa occupa spazio su disco, come albero con barre.
+//! dusk: what is using your disk, as a tree with size bars.
 
 mod scan;
 mod sys;
@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-/// Come `println!`, ma se stdout è chiuso (es. `dusk | head`) esce in silenzio
-/// invece di andare in panic.
+/// Like `println!`, but exits quietly when stdout is closed (e.g. `dusk | head`)
+/// instead of panicking.
 macro_rules! out {
     ($($arg:tt)*) => {{
         use std::io::Write;
@@ -23,22 +23,22 @@ const NAME_MAX: usize = 22;
 const GIB: u64 = 1 << 30;
 
 const HELP: &str = "\
-dusk: cosa occupa spazio su disco
+dusk: what is using your disk
 
-Uso: dusk [opzioni] [CARTELLA...]
+Usage: dusk [options] [DIR...]
 
-Senza cartelle analizza la home e le principali cartelle di sistema.
+Without directories it scans your home and the main system directories.
 
-Opzioni:
-  -m, --min SIZE        soglia per diventare un ramo dell'albero (default 5G)
-  -n, --note-min SIZE   soglia per comparire tra le note in grigio (default 1G)
-  -d, --depth N         profondità massima (default 4)
-      --notes N         numero massimo di note per riga (default 4)
-  -j, --threads N       thread di scansione (default 32)
-  -h, --help            mostra questo aiuto
+Options:
+  -m, --min SIZE        minimum size to become a tree branch (default 5G)
+  -n, --note-min SIZE   minimum size to be listed in the dim notes (default 1G)
+  -d, --depth N         maximum depth (default 4)
+      --notes N         maximum number of notes per row (default 4)
+  -j, --threads N       scanning threads (default 32)
+  -h, --help            show this help
 
-SIZE accetta suffissi K, M, G, T (es. 500M, 2G).
-Colori disattivabili con NO_COLOR=1.";
+SIZE accepts K, M, G, T suffixes (e.g. 500M, 2G).
+Set NO_COLOR=1 to disable colors.";
 
 struct Opts {
     roots: Vec<PathBuf>,
@@ -62,7 +62,7 @@ fn parse_size(s: &str) -> Result<u64, String> {
     };
     num.parse::<f64>()
         .map(|v| (v * mult as f64) as u64)
-        .map_err(|_| format!("dimensione non valida: {s}"))
+        .map_err(|_| format!("invalid size: {s}"))
 }
 
 fn expand(p: &str) -> PathBuf {
@@ -85,7 +85,7 @@ fn parse_args() -> Result<Opts, String> {
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
-        let mut val = |name: &str| args.next().ok_or(format!("{name} richiede un valore"));
+        let mut val = |name: &str| args.next().ok_or(format!("{name} requires a value"));
         match a.as_str() {
             "-h" | "--help" => {
                 out!("{HELP}");
@@ -93,15 +93,13 @@ fn parse_args() -> Result<Opts, String> {
             }
             "-m" | "--min" => o.min = parse_size(&val(&a)?)?,
             "-n" | "--note-min" => o.note_min = parse_size(&val(&a)?)?,
-            "-d" | "--depth" => o.depth = val(&a)?.parse().map_err(|_| "profondità non valida")?,
-            "--notes" => o.notes = val(&a)?.parse().map_err(|_| "numero di note non valido")?,
+            "-d" | "--depth" => o.depth = val(&a)?.parse().map_err(|_| "invalid depth")?,
+            "--notes" => o.notes = val(&a)?.parse().map_err(|_| "invalid number of notes")?,
             "-j" | "--threads" => {
-                o.threads = val(&a)?
-                    .parse()
-                    .map_err(|_| "numero di thread non valido")?
+                o.threads = val(&a)?.parse().map_err(|_| "invalid number of threads")?
             }
             s if s.starts_with('-') && s.len() > 1 => {
-                return Err(format!("opzione sconosciuta: {s}"));
+                return Err(format!("unknown option: {s}"));
             }
             s => o.roots.push(expand(s)),
         }
@@ -117,7 +115,7 @@ fn parse_args() -> Result<Opts, String> {
     Ok(o)
 }
 
-// ---------------------------------------------------------------- stile
+// ---------------------------------------------------------------- style
 
 struct Style {
     color: bool,
@@ -175,7 +173,7 @@ fn short(name: &str) -> String {
     }
 }
 
-/// Barra a ottavi di carattere; ritorna (barra, celle occupate).
+/// Bar with eighth-of-a-cell resolution; returns (bar, cells used).
 fn bar(n: u64, scale: u64) -> (String, usize) {
     const PARTS: [char; 8] = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉'];
     let eighths = if scale == 0 {
@@ -193,7 +191,7 @@ fn bar(n: u64, scale: u64) -> (String, usize) {
     (s, cells)
 }
 
-// ---------------------------------------------------------------- albero
+// ---------------------------------------------------------------- tree
 
 struct Row {
     prefix: String,
@@ -238,7 +236,7 @@ impl<'a> Tree<'a> {
             .unwrap_or_else(|| p.display().to_string())
     }
 
-    /// Comprime le catene in cui un figlio contiene quasi tutto (>= 90%).
+    /// Collapses chains where one child holds almost everything (>= 90%).
     fn collapse(&self, mut i: usize) -> (usize, String) {
         let mut label = short(&self.name(i));
         while let Some(&k) = self.children[i].first() {
@@ -328,8 +326,8 @@ fn print_summary(st: &Style) {
         "32"
     };
     out!(
-        "{}  {}{} {:.0}%   {} usati · {} liberi · {} totali\n",
-        st.bold("Disco"),
+        "{}  {}{} {:.0}%   {} used · {} free · {} total\n",
+        st.bold("Disk"),
         st.paint(code, &"█".repeat(filled)),
         st.dim(&"░".repeat(30 - filled)),
         pct * 100.0,
@@ -359,7 +357,7 @@ fn render(blocks: &[Vec<Row>], scale: u64, st: &Style) {
                 name
             );
             let used = 7 + 1 + BAR_WIDTH + 2 + r.prefix.chars().count() + r.label.chars().count();
-            let room = term.saturating_sub(used + 6); // margine: niente a capo
+            let room = term.saturating_sub(used + 6); // margin: never wrap
             if !r.note.is_empty() && room > 12 {
                 let mut note = r.note.clone();
                 if note.chars().count() > room {
@@ -383,7 +381,7 @@ fn main() -> ExitCode {
     let opts = match parse_args() {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("dusk: {e}\nProva `dusk --help`.");
+            eprintln!("dusk: {e}\nTry `dusk --help`.");
             return ExitCode::from(2);
         }
     };
@@ -407,7 +405,7 @@ fn main() -> ExitCode {
     roots.sort_by_key(|&i| std::cmp::Reverse(result.dirs[i].size));
 
     if roots.is_empty() {
-        out!("Nessuna cartella sopra {}.", human(opts.min));
+        out!("No directory above {}.", human(opts.min));
     } else {
         let scale = result.dirs[roots[0]].size;
         let blocks: Vec<Vec<Row>> = roots
@@ -427,7 +425,7 @@ fn main() -> ExitCode {
     out!(
         "{}",
         st.dim(&format!(
-            "{} file analizzati in {:.1} s",
+            "{} files scanned in {:.1} s",
             result.files,
             elapsed.as_secs_f64()
         ))

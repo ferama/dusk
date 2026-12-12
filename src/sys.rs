@@ -1,7 +1,7 @@
-//! Tutto ciò che dipende dal sistema operativo, con le chiamate di sistema
-//! dichiarate a mano (niente crate `libc`/`windows-sys`).
+//! Everything that depends on the operating system, with system calls
+//! declared by hand (no `libc`/`windows-sys` crates).
 //!
-//! API comune: `home`, `default_roots`, `summary_target`, `color_enabled`,
+//! Common API: `home`, `default_roots`, `summary_target`, `color_enabled`,
 //! `term_width`, `disk_usage`, `root_dev`, `absolute`.
 
 use std::path::{Path, PathBuf};
@@ -12,13 +12,13 @@ pub struct DiskUsage {
     pub free: u64,
 }
 
-/// Colori ANSI solo su un terminale vero e senza NO_COLOR.
+/// ANSI colors only on a real terminal and without NO_COLOR.
 pub fn color_enabled() -> bool {
     use std::io::IsTerminal;
     std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() && enable_vt()
 }
 
-/// Larghezza del terminale: $COLUMNS, poi la console, poi 140.
+/// Terminal width: $COLUMNS, then the console, then 140.
 pub fn term_width() -> usize {
     std::env::var("COLUMNS")
         .ok()
@@ -27,7 +27,7 @@ pub fn term_width() -> usize {
         .unwrap_or(140)
 }
 
-/// Cartella home dell'utente.
+/// The user's home directory.
 pub fn home() -> PathBuf {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(var)
@@ -35,8 +35,8 @@ pub fn home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" }))
 }
 
-/// Percorso assoluto senza risolvere i link su Windows (canonicalize lì
-/// produce percorsi `\\?\C:\...`, scomodi da mostrare).
+/// Absolute path; on Windows without resolving links (canonicalize there
+/// yields `\\?\C:\...` paths, awkward to display).
 pub fn absolute(p: &Path) -> PathBuf {
     if cfg!(windows) {
         std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
@@ -65,7 +65,7 @@ pub fn default_roots() -> Vec<PathBuf> {
 
 #[cfg(target_os = "macos")]
 pub fn summary_target() -> PathBuf {
-    // Il volume dati; "/" è il volume di sistema, sigillato e quasi vuoto.
+    // The data volume; "/" is the sealed, nearly empty system volume.
     let data = Path::new("/System/Volumes/Data");
     if data.is_dir() {
         data.to_path_buf()
@@ -74,7 +74,7 @@ pub fn summary_target() -> PathBuf {
     }
 }
 
-// ================================================================== Linux e altri Unix
+// ================================================================== Linux and other Unix
 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn default_roots() -> Vec<PathBuf> {
@@ -88,7 +88,7 @@ pub fn summary_target() -> PathBuf {
     home()
 }
 
-// ================================================================== Unix (comune)
+// ================================================================== Unix (shared)
 
 #[cfg(unix)]
 mod unix {
@@ -138,7 +138,7 @@ mod unix {
         None
     }
 
-    // --- statfs (macOS): struct con blocchi a 64 bit
+    // --- statfs (macOS): struct with 64-bit block counts
     #[cfg(target_os = "macos")]
     #[repr(C)]
     struct StatFs {
@@ -178,7 +178,7 @@ mod unix {
         ))
     }
 
-    // --- statvfs (Linux, 64 bit): tutti i campi sono unsigned long
+    // --- statvfs (Linux): see glibc/musl <sys/statvfs.h>
     #[cfg(target_os = "linux")]
     #[repr(C)]
     struct StatVfs {
@@ -220,7 +220,7 @@ mod unix {
         None
     }
 
-    /// Come `df`: used = blocchi - liberi, free = disponibili per l'utente.
+    /// Like `df`: used = blocks - free blocks, free = available to the user.
     pub fn disk_usage(path: &Path) -> Option<DiskUsage> {
         let c = CString::new(path.as_os_str().as_bytes()).ok()?;
         let (bs, blocks, bfree, bavail) = raw_usage(&c)?;
@@ -233,7 +233,7 @@ mod unix {
 
     pub fn root_dev(md: &std::fs::Metadata) -> u64 {
         use std::os::unix::fs::MetadataExt;
-        // Su macOS dev_t è un i32: lo normalizziamo come fa getattrlistbulk.
+        // On macOS dev_t is an i32: normalize it the same way as getattrlistbulk.
         if cfg!(target_os = "macos") {
             md.dev() as u32 as u64
         } else {
@@ -303,8 +303,8 @@ mod windows {
         ) -> i32;
     }
 
-    /// Abilita le sequenze ANSI nella console (Windows 10+). Su Windows
-    /// Terminal sono già attive; sulla vecchia conhost vanno accese.
+    /// Enables ANSI sequences in the console (Windows 10+). Windows Terminal
+    /// has them on already; the legacy conhost needs them switched on.
     pub fn enable_vt() -> bool {
         unsafe {
             let h = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -337,8 +337,8 @@ mod windows {
         })
     }
 
-    /// Windows: nessun device id senza aprire il file; il confine tra volumi
-    /// lo segnano già i junction/mount point, che non vengono seguiti.
+    /// Windows: no device id without opening the file; volume boundaries are
+    /// junctions/mount points, which are never followed anyway.
     pub fn root_dev(_md: &std::fs::Metadata) -> u64 {
         0
     }
@@ -354,7 +354,7 @@ mod windows {
         ] {
             if let Some(p) = std::env::var_os(var) {
                 let p = PathBuf::from(p);
-                // LOCALAPPDATA sta dentro la home: già contata.
+                // LOCALAPPDATA lives inside the home: already counted.
                 if !p.starts_with(home()) && !v.contains(&p) {
                     v.push(p);
                 }
@@ -363,7 +363,7 @@ mod windows {
         v
     }
 
-    /// Il disco che contiene la home (es. `C:\`).
+    /// The drive holding the home directory (e.g. `C:\`).
     pub fn summary_target() -> PathBuf {
         home()
             .ancestors()
@@ -416,17 +416,17 @@ pub mod bulk {
     const ATTR_FILE_ALLOCSIZE: u32 = 0x0000_0004;
     const VDIR: u32 = 2;
 
-    /// Legge un valore non allineato dal buffer, con controllo dei limiti.
+    /// Reads an unaligned value from the buffer, with bounds checking.
     fn rd<T: Copy>(buf: &[u8], off: usize) -> T {
         assert!(
             off + size_of::<T>() <= buf.len(),
-            "getattrlistbulk: record fuori dal buffer"
+            "getattrlistbulk: record outside the buffer"
         );
         unsafe { std::ptr::read_unaligned(buf.as_ptr().add(off) as *const T) }
     }
 
-    /// Chiama `f` per ogni voce della cartella aperta in `fd`, a blocchi di
-    /// centinaia di voci per chiamata di sistema.
+    /// Calls `f` for every entry of the directory open in `fd`, hundreds of
+    /// entries per system call.
     pub fn for_each(
         fd: c_int,
         buf: &mut [u8],
@@ -457,7 +457,7 @@ pub mod bulk {
             }
             let mut p = 0usize;
             for _ in 0..n {
-                // I campi seguono l'ordine dei bit; i file attr ci sono solo se restituiti.
+                // Fields follow bit order; file attributes are present only if returned.
                 let len = rd::<u32>(buf, p) as usize;
                 let mut q = p + 4;
                 let ret_common = rd::<u32>(buf, q);
@@ -467,7 +467,7 @@ pub mod bulk {
                 let name_off = rd::<i32>(buf, q);
                 let name_len = rd::<u32>(buf, q + 4) as usize;
                 let start = (q as isize + name_off as isize) as usize;
-                let name = &buf[start..start + name_len.saturating_sub(1)]; // senza NUL
+                let name = &buf[start..start + name_len.saturating_sub(1)]; // without the NUL
                 q += 8;
 
                 let mut dev = 0u64;
