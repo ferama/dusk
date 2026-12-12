@@ -99,3 +99,7 @@ cargo build --release --target x86_64-pc-windows-gnu \
 
 Nessuna dipendenza esterna: le chiamate di sistema sono dichiarate a mano in
 [`src/sys.rs`](src/sys.rs).
+
+## Licenza
+
+MIT, vedi [LICENSE](LICENSE).

@@ -3,6 +3,8 @@ name = "dusk"
 version = "0.1.0"
 edition = "2024"
 description = "Cosa occupa spazio su disco: scansione parallela e albero con barre"
+license = "MIT"
+repository = "https://github.com/ferama/dusk"
 
 [dependencies]
 
