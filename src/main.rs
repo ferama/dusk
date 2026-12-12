@@ -246,7 +246,11 @@ impl<'a> Tree<'a> {
                 break;
             }
             i = k;
-            label = format!("{label}/{}", short(&self.name(i)));
+            label = format!(
+                "{label}{}{}",
+                std::path::MAIN_SEPARATOR,
+                short(&self.name(i))
+            );
         }
         (i, label)
     }
