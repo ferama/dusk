@@ -166,12 +166,18 @@ fn human(n: u64) -> String {
     format!("{n} B")
 }
 
+/// Shortens a name for the notes by cutting its middle: sibling names often
+/// share a long prefix, so the end is what tells them apart.
 fn short(name: &str) -> String {
-    if name.chars().count() <= NAME_MAX {
-        name.to_string()
-    } else {
-        name.chars().take(NAME_MAX - 3).collect::<String>() + "..."
+    let len = name.chars().count();
+    if len <= NAME_MAX {
+        return name.to_string();
     }
+    let head = (NAME_MAX - 3) / 3;
+    let tail = NAME_MAX - 3 - head;
+    let start: String = name.chars().take(head).collect();
+    let end: String = name.chars().skip(len - tail).collect();
+    format!("{start}...{end}")
 }
 
 /// Bar with eighth-of-a-cell resolution; returns (bar, cells used).
@@ -239,17 +245,13 @@ impl<'a> Tree<'a> {
 
     /// Collapses chains where one child holds almost everything (>= 90%).
     fn collapse(&self, mut i: usize) -> (usize, String) {
-        let mut label = short(&self.name(i));
+        let mut label = self.name(i);
         while let Some(&k) = self.children[i].first() {
             if (self.size(k) as f64) < 0.9 * self.size(i) as f64 {
                 break;
             }
             i = k;
-            label = format!(
-                "{label}{}{}",
-                std::path::MAIN_SEPARATOR,
-                short(&self.name(i))
-            );
+            label = format!("{label}{}{}", std::path::MAIN_SEPARATOR, self.name(i));
         }
         (i, label)
     }
@@ -418,10 +420,13 @@ fn render(blocks: &[Vec<Row>], scale: u64, st: &Style) {
         for r in rows {
             let (b, cells) = bar(r.size, scale);
             let size = format!("{:>7}", human(r.size));
+            let indent = 7 + 1 + BAR_WIDTH + 2 + r.prefix.chars().count();
+            // Full name whenever it fits; otherwise its end, never below NAME_MAX.
+            let label = keep_tail(&r.label, term.saturating_sub(indent + 1).max(NAME_MAX));
             let name = if r.root {
-                st.bold(&r.label)
+                st.bold(&label)
             } else {
-                r.label.clone()
+                label.clone()
             };
             let mut line = format!(
                 "{} {}{}  {}{}",
@@ -431,7 +436,7 @@ fn render(blocks: &[Vec<Row>], scale: u64, st: &Style) {
                 st.dim(&r.prefix),
                 name
             );
-            let used = 7 + 1 + BAR_WIDTH + 2 + r.prefix.chars().count() + r.label.chars().count();
+            let used = indent + label.chars().count();
             let room = term.saturating_sub(used + 6); // margin: never wrap
             if !r.note.is_empty() && room > 12 {
                 let mut note = r.note.clone();
